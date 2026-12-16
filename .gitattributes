@@ -1,0 +1,4 @@
+# סופי שורות: סקריפטים של לינוקס חייבים LF (אחרת bash נכשל על \r), קבצי Windows — CRLF
+*.sh   text eol=lf
+*.py   text eol=lf
+*.bat  text eol=crlf

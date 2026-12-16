@@ -1,0 +1,42 @@
+# סודות — כל קובץ .env* חוץ מהדוגמה
+.env
+.env.*
+!.env.example
+
+# נתונים שנוצרים בהרצה (לא חלק מקוד המקור)
+*.csv
+*.pcap
+data/enrichment_cache.json
+data/seen_ips.json
+data/tor_exit_nodes.txt
+data/*.json
+models/
+brute_force_dataset.csv
+state/
+logs/
+*.log
+*.tmp
+.tmp_*/
+backup_*/
+rebuild_10s/
+
+# GeoIP database (מורד בנפרד, לא מאוחסן ב-git)
+GeoLite2-City.mmdb
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+
+# עוד דברים שנוצרים בהרצה — לא לקוד המקור
+data/
+cowrie.json*
+nohup.out
+*.joblib
+*.mmdb
+
+# replay_external.py — תוצאות בדיקה על לוגים ציבוריים (לא נתוני האימון)
+external_replay/
+*.json.gz

@@ -1,0 +1,1393 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Honeypot Threat Intelligence Dashboard</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-1:      #fcfcfb;
+    --page:           #f9f9f7;
+    --text-primary:   #0b0b0b;
+    --text-secondary: #52514e;
+    --text-muted:     #898781;
+    --gridline:       #e1e0d9;
+    --baseline:       #c3c2b7;
+    --border:         rgba(11,11,11,0.10);
+
+    --series-normal:      #2a78d6; /* slot1 blue */
+    --series-brute_force: #eb6834; /* slot2 orange */
+    --series-ddos:        #1baf7a; /* slot3 aqua */
+    --series-port_scan:   #eda100; /* slot4 yellow */
+    --series-malicious:   #e87ba4; /* slot5 magenta */
+    --series-unknown:     #898781; /* אפור — "לא מזוהה", לא אחת מהקטגוריות שהמודל אומן עליהן */
+    --series-custom:      #7b61d1; /* סוג תקיפה חדש שהאנליסט הגדיר */
+
+    --seq-100: #cde2fb; --seq-250: #86b6ef; --seq-400: #3987e5;
+    --seq-450: #2a78d6; --seq-550: #1c5cab; --seq-700: #0d366b;
+
+    --status-good: #0ca30c;
+    --status-critical: #d03b3b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --surface-1:      #1a1a19;
+      --page:           #0d0d0d;
+      --text-primary:   #ffffff;
+      --text-secondary: #c3c2b7;
+      --text-muted:     #898781;
+      --gridline:       #2c2c2a;
+      --baseline:       #383835;
+      --border:         rgba(255,255,255,0.10);
+
+      --series-normal:      #3987e5;
+      --series-brute_force: #d95926;
+      --series-ddos:        #199e70;
+      --series-port_scan:   #c98500;
+      --series-malicious:   #d55181;
+      --series-unknown:     #a5a39a;
+      --series-custom:      #9a85e6;
+
+      --status-good: #0ca30c;
+      --status-critical: #e66767;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--page);
+    color: var(--text-primary);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    padding: 24px;
+  }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  .subtitle { color: var(--text-secondary); margin: 0 0 24px; font-size: 0.9rem; }
+
+  .stat-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 12px;
+    margin-bottom: 24px;
+  }
+  .stat-tile {
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  .stat-tile.main { border-color: var(--series-normal); border-width: 2px; }
+  .stat-tile .label { color: var(--text-secondary); font-size: 0.8rem; }
+  .exp-table td, .exp-table th { font-size: 0.78rem; }
+  .exp-note { color: var(--text-muted); font-size: 0.74rem; margin: 4px 0 14px; line-height: 1.4; }
+  .stat-tile .hint { color: var(--text-muted); font-size: 0.72rem; margin-top: 4px; line-height: 1.35; }
+  .live-status { color: var(--text-secondary); font-size: 0.8rem; margin: -8px 0 12px; }
+  .stat-tile .value {
+    font-size: 1.8rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    margin-top: 4px;
+  }
+
+  .panel {
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 20px;
+    margin-bottom: 20px;
+  }
+  .panel h2 { font-size: 1rem; margin: 0 0 4px; }
+  .panel { overflow-x: auto; } /* טבלאות רחבות נגללות בתוך הפאנל במסך צר */
+  .panel .desc { color: var(--text-muted); font-size: 0.8rem; margin: 0 0 16px; }
+
+  .bar-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .bar-row .bar-label {
+    width: 140px; flex-shrink: 0; font-size: 0.85rem; color: var(--text-secondary);
+    text-align: left; direction: ltr; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .bar-track {
+    flex: 1; background: var(--gridline); border-radius: 4px; height: 20px; position: relative; overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%; border-radius: 4px; min-width: 3px;
+    transition: width 0.4s ease;
+  }
+  .bar-value {
+    width: 60px; flex-shrink: 0; text-align: right; direction: ltr;
+    font-variant-numeric: tabular-nums; font-size: 0.85rem; color: var(--text-primary);
+  }
+
+  table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
+  th, td {
+    padding: 6px 10px; text-align: center; font-variant-numeric: tabular-nums;
+    border-bottom: 1px solid var(--gridline);
+  }
+  th { color: var(--text-secondary); font-weight: 600; }
+  td:first-child, th:first-child { text-align: right; color: var(--text-secondary); }
+
+  .empty-state { color: var(--text-muted); font-size: 0.9rem; padding: 12px 0; }
+  .badge-real { font-size: 0.7rem; padding: 1px 6px; border-radius: 8px; background: rgba(56, 189, 248, 0.15); color: #38bdf8; white-space: nowrap; }
+  .badge-unknown {
+    display: inline-block; background: var(--series-unknown); color: #fff;
+    border-radius: 4px; padding: 1px 8px; font-size: 0.78rem;
+  }
+  .subhead { font-size: 0.9rem; margin: 18px 0 4px; }
+  /* מצב המערכת */
+  .health-row { display: flex; flex-wrap: wrap; gap: 8px; margin: -12px 0 18px; font-size: 0.78rem; color: var(--text-secondary); }
+  .health-pill { border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px; background: var(--surface-1); }
+  .health-pill.bad { border-color: var(--status-critical); color: var(--status-critical); }
+
+  /* גרף תקיפות לפי שעה */
+  .tl-chart { display: flex; align-items: flex-end; gap: 3px; height: 180px; border-bottom: 1px solid var(--baseline); direction: ltr; }
+  .tl-col { flex: 1; display: flex; flex-direction: column-reverse; height: 100%; min-width: 0; }
+  .tl-seg { width: 100%; }
+  .tl-col:hover .tl-seg { opacity: 0.8; }
+  .tl-axis { display: flex; gap: 3px; direction: ltr; margin-top: 4px; }
+  .tl-axis div { flex: 1; min-width: 0; font-size: 0.68rem; color: var(--text-muted); text-align: center; overflow: visible; white-space: nowrap; }
+  .tl-legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 10px; font-size: 0.78rem; color: var(--text-secondary); }
+  .tl-legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: var(--c); margin-inline-end: 5px; vertical-align: -1px; }
+
+  /* תיוג ידני */
+  .label-cell { white-space: nowrap; }
+  .label-cell select, .label-cell button {
+    font: inherit; font-size: 0.78rem; padding: 3px 6px; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--page); color: var(--text-primary);
+  }
+  .label-cell button { cursor: pointer; margin-inline-start: 4px; }
+  .label-cell button:disabled { opacity: 0.4; cursor: default; }
+  .label-done { color: var(--status-good); font-size: 0.78rem; margin-inline-start: 6px; }
+  .label-err { color: var(--status-critical); font-size: 0.78rem; margin-inline-start: 6px; }
+  .muted { color: var(--text-muted); }
+  /* "פירוט" / "ניסויים נוספים" — סגור כברירת מחדל, נראה ככפתור */
+  .more-details > summary { cursor: pointer; display: inline-block; padding: 6px 14px; margin: 8px 0 4px;
+    border: 1px solid var(--border); border-radius: 8px; color: var(--text-secondary); font-size: 0.85rem; }
+  .more-details > summary:hover { border-color: var(--baseline); color: var(--text-primary); }
+  .show-more-row { text-align: center; margin-top: 12px; }
+  .sort-row { font-size: 0.78rem; color: var(--text-secondary); margin: 0 0 8px; }
+  .sort-btn {
+    font: inherit; font-size: 0.76rem; padding: 2px 10px; border-radius: 6px; cursor: pointer; margin-inline-start: 4px;
+    border: 1px solid var(--border); background: var(--page); color: var(--text-secondary);
+  }
+  .sort-btn.active { background: var(--text-primary); color: var(--surface-1); border-color: var(--text-primary); }
+  /* הצעת MITRE ATT&CK */
+  .mitre-cell { text-align: right; min-width: 210px; max-width: 300px; }
+  .mitre-cell .sugg { font-size: 0.8rem; color: var(--text-primary); line-height: 1.35; }
+  .mitre-cell .fits { font-size: 0.72rem; color: var(--text-muted); }
+  .mitre-cell .sugg.weak { color: var(--text-muted); }
+  .mitre-cell .activity { font-size: 0.72rem; color: var(--text-secondary); margin-top: 2px; }
+  .mitre-chip {
+    display: inline-block; font-size: 0.7rem; padding: 0 5px; margin: 3px 0 0 3px; border-radius: 4px;
+    border: 1px solid var(--border); color: var(--text-secondary); text-decoration: none; direction: ltr;
+  }
+  .mitre-chip:hover { color: var(--text-primary); }
+  .mitre-cell .cmd {
+    font-family: monospace; font-size: 0.72rem; color: var(--text-muted); margin-top: 3px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left;
+  }
+  .new-label-input {
+    font: inherit; font-size: 0.78rem; padding: 3px 6px; border-radius: 6px; width: 130px; direction: ltr;
+    border: 1px solid var(--border); background: var(--page); color: var(--text-primary); margin-inline-start: 4px;
+  }
+  .show-more {
+    font: inherit; font-size: 0.8rem; padding: 5px 16px; border-radius: 6px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--page); color: var(--text-secondary);
+  }
+  .show-more:hover { color: var(--text-primary); }
+
+  /* "למה?" — הסבר לתצפית */
+  .why-btn {
+    font: inherit; font-size: 0.74rem; padding: 2px 9px; border-radius: 6px; cursor: pointer; white-space: nowrap;
+    border: 1px solid var(--border); background: var(--page); color: var(--text-secondary);
+  }
+  .why-btn:hover { color: var(--text-primary); }
+  .why-btn.open { background: var(--text-primary); color: var(--surface-1); border-color: var(--text-primary); }
+  .why-btn:disabled { opacity: 0.35; cursor: default; }
+  tr.explain-row > td { text-align: right; background: var(--page); color: var(--text-primary); padding: 12px 16px; }
+  .explain { font-size: 0.8rem; line-height: 1.55; }
+  .explain .x-summary { font-weight: 600; margin-bottom: 8px; }
+  .explain .x-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px 28px; }
+  .explain .x-h { font-weight: 600; color: var(--text-secondary); margin-bottom: 2px; }
+  .explain ul { margin: 2px 0 4px; padding-inline-start: 18px; }
+  .explain .x-contrib { display: inline-block; min-width: 42px; margin-inline-start: 6px; padding: 0 5px; border-radius: 4px;
+    font-size: 0.72rem; background: var(--gridline); direction: ltr; text-align: center; }
+  .explain .x-far { color: var(--status-critical); font-weight: 600; }
+  .explain .x-foot { color: var(--text-muted); font-size: 0.74rem; margin-top: 6px; }
+
+  /* מפת MITRE ATT&CK */
+  .att-grid { display: grid; grid-template-columns: repeat(8, minmax(118px, 1fr)); gap: 8px; min-width: 980px; }
+  .att-col h4 { margin: 0 0 6px; font-size: 0.78rem; line-height: 1.25; color: var(--text-secondary); min-height: 2.6em; }
+  .att-col h4 small { display: block; font-weight: 400; color: var(--text-muted); direction: ltr; text-align: right; }
+  .att-cell { border-radius: 8px; padding: 6px 8px; margin-bottom: 6px; font-size: 0.74rem; line-height: 1.3; cursor: pointer;
+    border: 1px solid var(--border); min-height: 58px; }
+  .att-cell .tid { font-family: monospace; font-size: 0.7rem; opacity: 0.85; direction: ltr; display: block; text-align: right; }
+  .att-cell .cnt { font-size: 0.7rem; margin-top: 2px; opacity: 0.9; }
+  .att-cell.zero { cursor: default; border-style: dashed; color: var(--text-muted); background: transparent; }
+  .att-cell.sel { outline: 2px solid var(--text-primary); outline-offset: 1px; }
+  .att-detail { margin-top: 10px; font-size: 0.82rem; }
+  /* כרטיס תוקף */
+  .ip-link { color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+  .ip-link:hover { color: var(--series-normal); }
+  .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 20; display: flex;
+    align-items: flex-start; justify-content: center; padding: 40px 16px; overflow-y: auto; }
+  .modal { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; width: min(980px, 100%);
+    padding: 20px 22px; box-shadow: 0 10px 40px rgba(0,0,0,0.35); }
+  .modal .m-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .modal .m-ip { font-size: 1.35rem; font-weight: 700; direction: ltr; }
+  .modal .m-close { margin-inline-start: auto; font: inherit; font-size: 1rem; cursor: pointer; border: 1px solid var(--border);
+    background: var(--page); color: var(--text-secondary); border-radius: 8px; padding: 2px 10px; }
+  .risk-badge { border-radius: 999px; padding: 3px 12px; font-weight: 700; font-size: 0.9rem; color: #fff; }
+  .risk-high { background: var(--status-critical); } .risk-medium { background: #c98500; }
+  .risk-low { background: var(--series-normal); } .risk-none { background: var(--text-muted); }
+  .risk-parts { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; font-size: 0.76rem; }
+  .risk-parts > span { border: 1px solid var(--border); border-radius: 6px; padding: 1px 7px; color: var(--text-secondary); }
+  .m-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px 26px; margin-top: 14px; }
+  .m-sec h4 { margin: 0 0 6px; font-size: 0.85rem; color: var(--text-secondary); }
+  .m-sec { font-size: 0.82rem; line-height: 1.5; }
+  .m-sec table { font-size: 0.78rem; }
+  .m-sec td, .m-sec th { padding: 3px 6px; }
+  .m-cmd { font-family: monospace; font-size: 0.74rem; direction: ltr; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .m-facts { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.8rem; color: var(--text-secondary); margin-top: 10px; }
+  .m-facts b { color: var(--text-primary); font-weight: 600; }
+  .spark { display: flex; align-items: flex-end; gap: 2px; height: 56px; direction: ltr; border-bottom: 1px solid var(--baseline); }
+  .spark div { flex: 1; display: flex; flex-direction: column-reverse; height: 100%; }
+  .spark div span { display: block; width: 100%; }
+  .spark .sa { background: var(--status-critical); } .spark .sn { background: var(--series-normal); opacity: 0.55; }
+  .spark-axis { display: flex; justify-content: space-between; direction: ltr; font-size: 0.66rem; color: var(--text-muted); }
+
+  .tooltip {
+    position: fixed; pointer-events: none; background: var(--text-primary); color: var(--surface-1);
+    padding: 4px 8px; border-radius: 6px; font-size: 0.75rem; opacity: 0; transition: opacity 0.1s;
+    z-index: 10; white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+  <h1>🛡️ Honeypot Threat Intelligence Dashboard</h1>
+  <p class="subtitle">Cowrie → auto_retrain.py (חלונות של 10 שניות · כללים + RandomForest + unknown) → הדשבורד · אימון מלא: ml_classifier.py · ניסויים: evaluate.py</p>
+
+  <div class="health-row" id="health-row">בודק את מצב המערכת...</div>
+  <div class="stat-row" id="stat-row"></div>
+
+  <div class="panel">
+    <h2>🔴 Live Attack Feed — אירועים בזמן אמת</h2>
+    <p class="desc">מתעדכן אוטומטית כל 2 שניות ישירות מ-cowrie.json</p>
+    <div class="live-status" id="live-status">מתחבר...</div>
+    <div id="live-feed" style="max-height: 280px; overflow-y: auto; font-family: monospace; font-size: 0.8rem;"></div>
+  </div>
+
+  <div class="panel">
+    <h2>התפלגות אירועים לפי סוג</h2>
+    <p class="desc">מספר השורות (חלונות זמן) שסווגו לכל סוג תקיפה, לפי 4 קבצי ה-CSV המאוחדים — התווית לפי הכללים, או לפי התיוג הידני של האנליסט כשיש</p>
+    <div id="by-label-chart"></div>
+    <p class="desc" id="normal-note" style="margin: 8px 0 0;"></p>
+  </div>
+
+  <div class="panel">
+    <h2>10 כתובות ה-IP הפעילות ביותר</h2>
+    <p class="desc">מספר שורות הניתוח לכל IP, בכל 4 הגלאים יחד. הצבע = סוג התקיפה הנפוץ אצלו (אפור = רק תקין). לחיצה = כרטיס תוקף.</p>
+    <div id="top-ips-chart"></div>
+  </div>
+
+  <div class="panel">
+    <h2>מפת MITRE ATT&amp;CK — מה התוקפים עשו</h2>
+    <p class="desc" id="mitre-desc">הטכניקות שזוהו אצלנו, מסודרות לפי שלבי התקיפה (טקטיקות) כמו במטריצה הרשמית של MITRE.
+      צבע כהה יותר = יותר כתובות IP. לחיצה על משבצת = מי השתמש בה.</p>
+    <div id="mitre-matrix"></div>
+    <div class="att-detail" id="mitre-detail"></div>
+  </div>
+
+  <div class="panel">
+    <h2>האם המערכת עובדת? — זיהוי וביצועי המודל</h2>
+    <p class="desc">ארבעת המספרים העיקריים: כמה מהתקיפות שבאמת הורצו זוהו (models/experiments.json), ואיכות המודל על דפוסים שלא ראה באימון (models/evaluation.json). פירוט — בלחיצה.</p>
+    <div id="model-report"></div>
+  </div>
+
+  <div class="panel">
+    <h2>מטריצת בלבול (Confusion Matrix)</h2>
+    <p class="desc">שורה = תווית אמיתית, עמודה = תחזית המודל · האחוז והצבע = מתוך השורה · בדיקה על 25% מהדפוסים שהמודל לא ראה באימון (כל ההעתקים של דפוס באותו צד — לא חלוקה אקראית)</p>
+    <div id="confusion-matrix"></div>
+  </div>
+
+  <div class="panel">
+    <h2>Clustering — מה יש בכל קבוצה של KMeans</h2>
+    <div id="clustering-summary"></div>
+  </div>
+
+  <div class="panel">
+    <h2>אירועים "לא מזוהים" — תיוג ידני <span class="badge-unknown" id="unknown-count-badge">0</span></h2>
+    <div id="unknown-events-table"></div>
+    <div class="sort-row">מיון:
+      <button class="sort-btn active" data-sort="recent">חדש קודם</button>
+      <button class="sort-btn" data-sort="count">נפוץ קודם</button>
+    </div>
+    <div id="unknown-patterns-table"></div>
+    <details class="more-details"><summary class="muted">דוגמאות מלוגים אמיתיים</summary>
+      <div id="external-replays"></div>
+    </details>
+    <details class="more-details"><summary class="muted">דפוסים שכבר סווגו — המודל למד מהם</summary>
+      <div id="resolved-patterns"></div>
+      <div id="unknown-corrections"></div>
+    </details>
+  </div>
+
+  <div class="tooltip" id="tooltip"></div>
+
+<script>
+const CATEGORY_ORDER = ["normal", "brute_force", "ddos", "port_scan", "malicious", "unknown"];
+const CATEGORY_COLOR_VAR = {
+  normal: "--series-normal",
+  brute_force: "--series-brute_force",
+  ddos: "--series-ddos",
+  port_scan: "--series-port_scan",
+  malicious: "--series-malicious",
+  unknown: "--series-unknown",
+};
+const CATEGORY_LABEL_HE = {
+  normal: "תקין (normal)",
+  brute_force: "Brute-Force",
+  ddos: "DDoS / Botnet",
+  port_scan: "Port Scan (חיבורים בלי כניסה)",
+  malicious: "IP חשוד / Malware",
+  unknown: "לא מזוהה (Unknown)",
+};
+// שם הגלאי (קובץ ה-CSV) שבדק את האירוע
+const DETECTOR_LABEL_HE = {
+  brute_force: "Brute-Force",
+  ddos: "DDoS / Botnet",
+  port_scanning: "Port Scan",
+  ip_anomalies: "IP חשוד / Malware",
+};
+// טקסט שמגיע מהתוקף (שם משתמש, סיסמה, פקודה) מוצג כטקסט ולא כ-HTML
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => (
+  { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
+));
+
+const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const tooltip = document.getElementById("tooltip");
+
+function showTooltip(evt, text) {
+  tooltip.textContent = text;
+  tooltip.style.left = evt.clientX + 12 + "px";
+  tooltip.style.top = evt.clientY + 12 + "px";
+  tooltip.style.opacity = 1;
+}
+function hideTooltip() { tooltip.style.opacity = 0; }
+
+function renderBarChart(container, items, opts) {
+  // items: [{label, value, colorVar?}]
+  container.innerHTML = "";
+  if (!items.length) {
+    container.innerHTML = '<div class="empty-state">אין נתונים להצגה עדיין.</div>';
+    return;
+  }
+  const opts2 = opts || {};
+  const fmt = opts2.format || ((v) => v);
+  const max = Math.max(...items.map((i) => i.value), opts2.format ? 0 : 1);
+  items.forEach((item) => {
+    const row = document.createElement("div");
+    row.className = "bar-row";
+
+    const label = document.createElement("div");
+    label.className = "bar-label";
+    label.textContent = item.label;
+    label.dir = "auto";
+    if (opts2.ipLabels) { label.classList.add("ip-link"); label.dataset.ip = item.label; label.title = "פתח כרטיס תוקף"; }
+    if (opts2.labelWidth) { label.style.width = opts2.labelWidth + "px"; label.style.textAlign = "right"; label.style.direction = "rtl"; }
+
+    const track = document.createElement("div");
+    track.className = "bar-track";
+    const fill = document.createElement("div");
+    fill.className = "bar-fill";
+    fill.style.width = Math.max((item.value / max) * 100, 1.5) + "%";
+    fill.style.background = item.colorVar ? cssVar(item.colorVar) : cssVar("--series-normal");
+    fill.addEventListener("mousemove", (e) => showTooltip(e, `${item.label}: ${fmt(item.value)}`));
+    fill.addEventListener("mouseleave", hideTooltip);
+    track.appendChild(fill);
+
+    const value = document.createElement("div");
+    value.className = "bar-value";
+    value.textContent = fmt(item.value);
+
+    row.appendChild(label);
+    row.appendChild(track);
+    row.appendChild(value);
+    container.appendChild(row);
+  });
+}
+
+async function loadSummary() {
+  const res = await fetch("/api/summary");
+  const data = await res.json();
+
+  const statRow = document.getElementById("stat-row");
+  const stats = [
+    { label: "סה\"כ אירועים", value: data.total_events ?? 0, hint: data.total_unique_windows != null
+        ? `שורות ניתוח מ-4 גלאים · ${data.total_unique_windows.toLocaleString("en-US")} צירופים של IP + חלון 10 שנ'` : "שורות ניתוח מ-4 גלאים (לא מספר תקיפות)" },
+    { label: "IP-ים ייחודיים", value: data.total_unique_ips ?? 0 },
+    { label: "אירועים חשודים", value: data.total_malicious_events ?? 0, hint: "שורות שסומנו כתקיפה (כללים + תיוג ידני)" },
+    { label: "סוגי תקיפה שזוהו", value: Object.keys(data.by_label || {}).filter((k) => k !== "normal").length },
+    { label: "לא מזוהים (unknown)", value: ((data.total_unknown_events ?? 0) + (data.external_unknown_open ?? 0)).toLocaleString("en-US"),
+      hint: `מהשרת: ${(data.total_unknown_events ?? 0).toLocaleString("en-US")} · 🌐 מהלוגים האמיתיים: ${
+          (data.external_unknown_open ?? 0).toLocaleString("en-US")} — מחכים לתיוג` },
+  ];
+  // כל המספרים עם פסיק אלפים
+  const fmtN = (v) => (typeof v === "number" ? v.toLocaleString("en-US") : v);
+  statRow.innerHTML = stats.map(
+    (s) => `<div class="stat-tile"><div class="label">${s.label}</div><div class="value">${fmtN(s.value)}</div>${s.hint ? `<div class="hint">${s.hint}</div>` : ""}</div>`
+  ).join("");
+
+  const byLabel = data.by_label || {};
+  const normalNote = document.getElementById("normal-note");
+  normalNote.textContent = byLabel.normal !== undefined
+    ? `שורות תקינות (normal): ${byLabel.normal.toLocaleString("en-US")} — מוצגות כמספר בלבד, כדי שסוגי התקיפה יהיו קריאים בגרף.`
+    : "";
+  const items = CATEGORY_ORDER.filter((c) => c !== "normal" && byLabel[c] !== undefined).map((c) => ({
+    label: CATEGORY_LABEL_HE[c] || c,
+    value: byLabel[c],
+    colorVar: CATEGORY_COLOR_VAR[c],
+  }));
+  // קטגוריות לא-צפויות (לא ברשימה הקבועה) מתווספות בסוף עם צבע ברירת מחדל
+  Object.keys(byLabel).forEach((k) => {
+    if (!CATEGORY_ORDER.includes(k)) items.push({ label: k, value: byLabel[k], colorVar: "--series-custom" }); // סוג חדש של האנליסט
+  });
+  renderBarChart(document.getElementById("by-label-chart"), items, { labelWidth: 200 });
+
+  const topIps = (data.top_ips || []).map((row) => ({
+    label: row.src_ip,
+    value: row.event_count,
+    colorVar: row.dominant_label && row.dominant_label !== "normal"
+      ? (CATEGORY_COLOR_VAR[row.dominant_label] || "--series-custom")
+      : "--text-muted",
+  }));
+  renderBarChart(document.getElementById("top-ips-chart"), topIps, { ipLabels: true });
+
+  if (data.message) {
+    document.getElementById("by-label-chart").innerHTML = `<div class="empty-state">${data.message}</div>`;
+  }
+}
+
+let modelSig = "";
+async function loadModel() {
+  const reportEl = document.getElementById("model-report");
+  const matrixEl = document.getElementById("confusion-matrix");
+  const clusterEl = document.getElementById("clustering-summary");
+  try {
+    const res = await fetch("/api/model");
+    if (!res.ok) throw new Error((await res.json()).detail);
+    const data = await res.json();
+    // המספר הראשי = מול מה שבאמת הורץ (evaluate.py), לא ההתאמה לכללים
+    let gtSum = null, gtWhen = "", exAll = null;
+    try {
+      const ex = await (await fetch("/api/experiments")).json();
+      exAll = ex && ex.available !== false ? ex : null;
+      gtSum = ex?.ground_truth?.summary || null;
+      gtWhen = ex?.generated_at || "";
+    } catch (e) { /* אין ניסויים עדיין */ }
+    // לא בונים מחדש אם שום דבר לא השתנה — אחרת חלק שנפתח (details) נסגר כל 5 שניות
+    const sig = JSON.stringify(data) + gtWhen;
+    if (sig === modelSig) return;
+    modelSig = sig;
+
+    const report = data.classification.classification_report;
+    const rows = Object.entries(report)
+      .filter(([k, m]) => typeof m === "object" && !["macro avg", "weighted avg", "micro avg"].includes(k))
+      .map(([label, m]) => `
+        <tr>
+          <td>${CATEGORY_LABEL_HE[label] || label}</td>
+          <td>${m.precision.toFixed(2)}</td>
+          <td>${m.recall.toFixed(2)}</td>
+          <td>${m["f1-score"].toFixed(2)}</td>
+          <td>${m.support}</td>
+        </tr>`).join("");
+    const pct = (v) => (typeof v === "number" ? (v * 100).toFixed(1) + "%" : "—");
+    const num = (v) => (typeof v === "number" ? v.toFixed(2) : "—");
+    const wavg = report["weighted avg"] || {};
+    const mavg = report["macro avg"] || {};
+    const he = data.classification.honest_evaluation || {};
+    const up = he.unseen_patterns || {};
+    const ts = he.time_split || {};
+    const heTile = (label, v, hint, fmt, main) => `<div class="stat-tile${main ? " main" : ""}"><div class="label">${label}</div><div class="value">${v === undefined ? "—" : fmt(v)}</div><div class="hint">${hint}</div></div>`;
+    // הכותרת = המדד המחמיר (דפוסים שלא נראו). החלוקה האקראית — אחרונה ומסומנת: היא כוללת העתקים.
+    // המדדים העיקריים = אלה ש"מודל טיפש" לא עובר: F1 macro ו-balanced accuracy. accuracy מוצג
+    // לצד מה שמקבל מודל שתמיד אומר "תקין" (~90% מהשורות תקינות, אז גם הוא מקבל ~90%).
+    const base = up.baseline_accuracy;
+    const lib = data.pattern_library;
+    const p1 = (v) => (v == null ? "—" : v + "%");
+    // בראש: 4 מספרים בלבד. כל השאר בתוך "פירוט" (סגור) — נשאר זמין לשאלות, לא תופס מקום.
+    const f1Hint = up.n_runs > 1 ? `איכות המודל על דפוסים שלא ראה באימון · ממוצע של ${up.n_runs} חלוקות · <bdi dir="ltr">±${(up.f1_macro_std ?? 0).toFixed(2)}</bdi>` : "איכות המודל על דפוסים שלא ראה באימון";
+    const real = gtSum ? `
+      <div class="stat-row">
+        ${heTile("תקיפות שזוהו", gtSum.system_detected_pct, `מתוך ${gtSum.attack_windows.toLocaleString("en-US")} חלונות שבהם באמת רצה תקיפה (כולל איטיות) — מול מה שבאמת הורץ`, p1, true)}
+        ${heTile("אזעקות שווא על משתמש רגיל", gtSum.benign_false_alarm_pct, `מתוך ${gtSum.benign_windows.toLocaleString("en-US")} חלונות של משתמש רגיל`, p1, true)}
+        ${heTile("unknown על משתמש רגיל", gtSum.benign_unknown_pct, "משתמש רגיל שנשלח לבדיקת האנליסט", p1, true)}
+        ${heTile("F1 macro", up.f1_macro, f1Hint, num, true)}
+      </div>`
+      : `<div class="stat-row">${heTile("F1 macro", up.f1_macro, f1Hint, num, true)}</div>
+      <p class="desc">עוד לא הורץ <span dir="ltr">python3 evaluate.py</span> — שם נמדד כמה מהתקיפות שבאמת הורצו המערכת תופסת (המספר העיקרי).</p>`;
+    // «פירוט» מחדש: ארבע טבלאות קצרות, כל אחת עונה על שאלה אחת —
+    // (1) כל תרחיש מול מה שבאמת הורץ (כולל איטיות), (2) סוג תקיפה חדש → unknown?, (3) איכות המודל לכל סוג,
+    // (4) IsolationForest מול המרחק מ-KMeans. בלי פסקאות הסבר — מוסבר בעל-פה.
+    const ATTACKS = ["brute_force", "ddos", "port_scan", "malicious"];
+    const P = (v) => (v == null || v === "" ? "—" : `${typeof v === "number" ? Math.round(v * 10) / 10 : v}%`);
+    const avg = (a) => (a.length ? (a.reduce((x, y) => x + y, 0) / a.length).toFixed(1) + "%" : "—");
+    const gt = exAll?.ground_truth;
+    const profTable = gt?.profiles?.length ? `
+      <h3 class="subhead">לכל תרחיש — מול מה שבאמת הורץ</h3>
+      <table>
+        <thead><tr><th>תרחיש</th><th>חלונות</th><th>זוהה כתקיפה</th><th>בסוג הנכון</th><th>unknown</th></tr></thead>
+        <tbody>${gt.profiles.map((r) => `<tr><td>${esc(r.he || r.profile)}</td><td>${(r.windows || 0).toLocaleString("en-US")}</td>
+          <td>${r.expected === "normal" ? `${P(r.system_flagged_pct)} <span class="muted">(אזעקת שווא)</span>` : `<b>${P(r.system_flagged_pct)}</b>`}</td>
+          <td>${r.expected && r.expected !== "normal" ? P(r.system_right_type_pct) : "—"}</td><td>${P(r.unknown_pct)}</td></tr>`).join("")}</tbody>
+      </table>
+      ${gt.summary ? `<p class="desc" style="margin:4px 0 0">סה"כ: ${P(gt.summary.system_detected_pct)} מחלונות התקיפה זוהו (${(gt.summary.attack_windows || 0).toLocaleString("en-US")} חלונות) · בלי האיטיות: ${P(gt.summary.without_slow?.system_detected_pct)}</p>` : ""}` : "";
+    const loo = exAll?.leave_one_attack_out?.results || [];
+    const looFa = loo.map((r) => r.false_alarm_on_unseen_normal_pct).filter((v) => typeof v === "number");
+    const looTable = loo.length ? `
+      <h3 class="subhead">סוג תקיפה חדש (לא היה באימון) — האם מגיע ל-unknown?</h3>
+      <table>
+        <thead><tr><th>הסוג שהוסתר מהאימון</th><th>שורות</th><th>הגיע ל-unknown</th><th>נקרא "תקין"</th><th>נקרא סוג אחר</th></tr></thead>
+        <tbody>${loo.map((r) => `<tr><td>${esc(CATEGORY_LABEL_HE[r.held_out] || r.held_out)}</td><td>${(r.rows || 0).toLocaleString("en-US")}</td>
+          <td><b>${P(r.unknown_either_pct)}</b></td><td>${P(r.called_normal_silently_pct)}</td><td>${P(r.called_other_attack_pct)}</td></tr>`).join("")}</tbody>
+      </table>
+      ${looFa.length ? `<p class="desc" style="margin:4px 0 0">המחיר: ${avg(looFa)} מהתקין שהמודל לא ראה נשלח ל-unknown.</p>` : ""}` : "";
+    const f1 = (pr, rc) => (typeof pr === "number" && typeof rc === "number" && pr + rc > 0 ? (2 * pr * rc) / (pr + rc) : null);
+    const perLabel = up.recall_per_label ? Object.keys(up.recall_per_label).sort((a, b) => CATEGORY_ORDER.indexOf(a) - CATEGORY_ORDER.indexOf(b)).map((l) => `
+        <tr><td>${CATEGORY_LABEL_HE[l] || esc(l)}</td><td>${num(up.precision_per_label?.[l])}</td><td>${num(up.recall_per_label[l])}</td>
+          <td><b>${num(f1(up.precision_per_label?.[l], up.recall_per_label[l]))}</b></td><td>${up.support_per_label?.[l] ?? "—"}</td></tr>`).join("") : "";
+    const notYet = data.dataset_summary?.classes_not_trained_yet;
+    const notYetNote = notYet && Object.keys(notYet).length
+      ? `<p class="desc" style="margin:4px 0 12px">עוד לא נכנסו לאימון (פחות מ-${data.dataset_summary.min_class_rows} דוגמאות): ${
+          Object.entries(notYet).map(([l, n]) => `${esc(CATEGORY_LABEL_HE[l] || l)} — ${n}`).join(", ")}. עד אז מזהים אותם הכללים והתיוג הידני.</p>`
+      : "";
+    const qualityTable = perLabel ? `
+      <h3 class="subhead">איכות המודל לכל סוג — דפוסים שהמודל לא ראה באימון</h3>
+      <table>
+        <thead><tr><th>סוג</th><th>Precision</th><th>Recall</th><th>F1</th><th>שורות בבדיקה (ממוצע)</th></tr></thead>
+        <tbody>${perLabel}</tbody>
+      </table>
+      <p class="desc" style="margin:4px 0 0">F1 macro ${num(up.f1_macro)} · Balanced accuracy ${pct(up.balanced_accuracy)}${
+        typeof ts.f1_macro === "number" ? ` · חלוקה לפי זמן (אימון על הישן, בדיקה על החדש): F1 ${num(ts.f1_macro)}` : ""}${
+        he.duplicate_rows_pct != null ? ` · ${he.duplicate_rows_pct}% מהשורות הן העתקים, לכן בודקים רק על דפוסים שלא נראו` : ""}${
+        lib ? ` · מלאי הדפוסים (מסלול מהיר): ${lib.patterns.toLocaleString("en-US")}` : ""}</p>` : "";
+    const an = data.anomaly, nx = an?.normal_only_experiment;
+    const byHeld = Object.fromEntries(loo.map((r) => [r.held_out, r]));
+    const cmpCols = ATTACKS.filter((l) => (nx && nx.levels[0]?.per_label?.[l]) || byHeld[l]);
+    const ifTable = (nx || loo.length) && cmpCols.length ? `
+      <h3 class="subhead">IsolationForest מול מרחק מ-KMeans — מי תופס סוג תקיפה שלא ראה?</h3>
+      <table>
+        <thead><tr><th>שיטה</th>${cmpCols.map((l) => `<th>${esc(CATEGORY_LABEL_HE[l] || l)}</th>`).join("")}<th>אזעקות שווא על תקין</th></tr></thead>
+        <tbody>${(nx ? nx.levels : []).map((lv) => `<tr><td>IsolationForest · סף ${lv.percentile}%</td>${
+            cmpCols.map((l) => `<td>${P(lv.per_label?.[l]?.detected_pct)}</td>`).join("")}<td>${P(lv.false_alarm_pct)}</td></tr>`).join("")}
+          ${loo.length ? `<tr><td><b>מרחק מ-KMeans (בשימוש)</b></td>${cmpCols.map((l) => `<td><b>${P(byHeld[l]?.unknown_by_distance_pct)}</b></td>`).join("")}<td><b>${avg(looFa)}</b></td></tr>` : ""}</tbody>
+      </table>
+      <p class="desc" style="margin:4px 0 0">ההחלטה: RandomForest + מרחק. IsolationForest מוצג בלבד (גם ב"למה?").</p>` : "";
+    reportEl.innerHTML = real + `<details class="more-details"><summary class="muted">פירוט — כל תרחיש (כולל איטיות), סוג תקיפה חדש, איכות לכל סוג, IsolationForest</summary><div id="model-details">`
+      + profTable + looTable + qualityTable + notYetNote + `
+      <h3 class="subhead">על מה המודל מסתמך</h3>
+      <div id="importance-chart"></div>
+      <p class="desc" id="importance-note" style="margin:6px 0 0"></p>` + ifTable + `</div></details>`;
+    const names = data.feature_names_he || {};
+    const constant = new Set(data.feature_constant || []);
+    const top10 = Object.entries(data.classification.feature_importance || {}).sort((a, b) => b[1] - a[1]).slice(0, 10);
+    const fi = top10.map(([f, v]) => ({ label: (names[f] || f) + (constant.has(f) ? " *" : ""), value: v,
+      colorVar: constant.has(f) ? "--text-muted" : "--series-normal" }));
+    renderBarChart(document.getElementById("importance-chart"), fi,
+      { format: (v) => (v * 100).toFixed(1) + "%", labelWidth: 230 });
+    if (top10.some(([f]) => constant.has(f))) {
+      document.getElementById("importance-note").textContent =
+        "* ערך קבוע בכל השורות של הגלאי שלו (למשל: אין קובץ GeoLite2, אז המדינה לא ידועה וכל הכתובות מקבלות 5). " +
+        "לכן הוא לא אומר כלום על התוקף — רק מסמן למודל מאיזה גלאי השורה הגיעה.";
+    }
+
+
+    const labels = data.classification.confusion_matrix_labels;
+    const matrix = data.classification.confusion_matrix;
+    // צבע לפי האחוז בתוך כל שורה (כמה מהסוג האמיתי הזה הלכו לכל תחזית)
+    // הגדול ביותר בכל הטבלה (התקין), וכל השאר יצאו באותו צבע בהיר. תקין ראשון, כמו בשאר הדשבורד.
+    const seqSteps = ["--seq-100", "--seq-250", "--seq-400", "--seq-450", "--seq-550", "--seq-700"];
+    const stepFor = (f) => Math.min(seqSteps.length - 1, Math.floor(f * (seqSteps.length - 1) + 1e-9));
+    const order = labels.map((l, i) => i).sort((x, y) => CATEGORY_ORDER.indexOf(labels[x]) - CATEGORY_ORDER.indexOf(labels[y]));
+    const header = `<tr><th class="muted" style="font-weight:400">אמת ↓ / חזוי ←</th>${order.map((j) => `<th>${CATEGORY_LABEL_HE[labels[j]] || labels[j]}</th>`).join("")}</tr>`;
+    const body = order.map((i) => {
+      const row = matrix[i];
+      const tot = row.reduce((s2, v) => s2 + v, 0) || 1;
+      return `
+      <tr>
+        <td><b>${CATEGORY_LABEL_HE[labels[i]] || labels[i]}</b></td>
+        ${order.map((j) => {
+          const v = row[j], f = v / tot;
+          if (!v) return `<td class="muted">0</td>`;
+          const st = stepFor(f);
+          return `<td style="background:${cssVar(seqSteps[st])}; color:${st >= 3 ? "#ffffff" : "#0b0b0b"}">${v.toLocaleString("en-US")} <span style="opacity:.8;font-size:.78em">· ${Math.round(100 * f)}%</span></td>`;
+        }).join("")}
+      </tr>`;
+    }).join("");
+    matrixEl.innerHTML = `<table><thead>${header}</thead><tbody>${body}</tbody></table>`;
+
+    // מה יש בכל קבוצה של KMeans. KMeans לא רואה תוויות — הטבלה נבדקת אחרי, כדי לענות על
+    // "האם הקבוצות תואמות לסוגי התקיפה?". בהחלטה עצמה משתמשים רק במרחק מהמרכז ("מוכר או לא").
+    const clustering = data.clustering;
+    const ctLab = clustering.kmeans.cluster_vs_true_label || {};
+    const ctDet = clustering.kmeans.cluster_vs_detector || {};
+    const labs = Object.keys(ctLab).sort((a, b) => CATEGORY_ORDER.indexOf(a) - CATEGORY_ORDER.indexOf(b));
+    const clusters = [...new Set(Object.values(ctLab).flatMap((m) => Object.keys(m)))].sort((a, b) => Number(a) - Number(b));
+    const DET_HE = { brute_force: "Brute-Force", ddos: "DDoS", port_scanning: "Port Scan", ip_anomalies: "IP חשוד" };
+    // שם לכל קבוצה במקום מספר: הגלאי העיקרי (כך הקבוצות באמת מתחלקות) + "רובה תקין" / "מעורב"
+    const clNames = {}, used = {};
+    const clInfo = clusters.map((c) => {
+      const counts = labs.map((l) => ctLab[l]?.[c] || 0);
+      const total = counts.reduce((s, v) => s + v, 0) || 1;
+      const top = labs[counts.indexOf(Math.max(...counts))];
+      const topShare = Math.max(...counts) / total;
+      const normalShare = (ctLab.normal?.[c] || 0) / total;
+      const dets = Object.entries(ctDet).map(([d, m]) => [d, m?.[c] || 0]).sort((a, b) => b[1] - a[1]);
+      const det = dets.length && dets[0][1] ? (DET_HE[dets[0][0]] || dets[0][0]) : `קבוצה ${Number(c) + 1}`;
+      let name = det + (normalShare >= 0.5 ? " — רובה תקין" : topShare < 0.9 ? " — מעורב" : "");
+      used[name] = (used[name] || 0) + 1;
+      if (used[name] > 1) name += ` (${used[name]})`;
+      clNames[c] = name;
+      const detTxt = dets.length && dets[0][1] ? `${esc(det)} ${Math.round(100 * dets[0][1] / total)}%` : "—";
+      return { c, name, total, top, topShare, detTxt };
+    });
+    CLUSTER_NAMES = clNames;
+    const clRows = clInfo.map((k) => `<tr><td><b>${esc(k.name)}</b></td><td>${k.total.toLocaleString("en-US")}</td>
+        <td>${esc(CATEGORY_LABEL_HE[k.top] || k.top)} ${Math.round(100 * k.topShare)}%</td><td>${k.detTxt}</td></tr>`).join("");
+    clusterEl.innerHTML = clusters.length ? `
+      <table>
+        <thead><tr><th>קבוצה (לפי הגלאי העיקרי)</th><th>שורות</th><th>הסוג העיקרי בקבוצה</th><th>גלאי עיקרי</th></tr></thead>
+        <tbody>${clRows}</tbody>
+      </table>
+      <p class="desc" style="margin:6px 0 0">KMeans (k = ${clustering.kmeans.n_clusters}) לא רואה תוויות. הטבלה בודקת אחרי: איזה סוג הכי נפוץ בכל קבוצה, ובאיזה אחוז.
+        הקבוצות לא תואמות סוג תקיפה אחד־לאחד — הן מתחלקות לפי הגלאי, ולכן השם הוא של הגלאי ולא של תקיפה. משתמשים בהן רק למרחק: חלון רחוק מכל המרכזים = "לא מוכר" → unknown.
+        · silhouette ${clustering.kmeans.silhouette_score ?? "—"} · DBSCAN: ${clustering.dbscan.n_clusters_found} קבוצות, ${clustering.dbscan.n_noise_points} נקודות רעש (מוצג בלבד).</p>`
+      : `<div class="empty-state">אין עדיין טבלת קבוצות — תיווצר באימון הבא.</div>`;
+  } catch (err) {
+    const msg = `<div class="empty-state">${err.message || "אין עדיין דוח מודל. הריצו python3 ml_classifier.py"}</div>`;
+    reportEl.innerHTML = msg;
+    matrixEl.innerHTML = "";
+    clusterEl.innerHTML = "";
+  }
+}
+
+let liveOffset = -1; // -1 = טעינה ראשונה: השרת מחזיר את האירועים האחרונים
+const liveFeedEl = document.getElementById("live-feed");
+const liveEventsBuffer = [];
+
+const liveStatusEl = document.getElementById("live-status");
+// Cowrie כותב שעה מקומית עם Z בסוף, לכן מפרשים בלי ה-Z (= שעה מקומית)
+const eventDate = (t) => (t ? new Date(String(t).replace("Z", "")) : null);
+function renderLiveStatus(ok) {
+  if (!ok) { liveStatusEl.textContent = "⚠️ אין חיבור לשרת"; return; }
+  const last = liveEventsBuffer.length ? eventDate(liveEventsBuffer[0].time) : null;
+  if (!last || isNaN(last)) { liveStatusEl.textContent = "🟢 מחובר — עוד לא התקבלו אירועים"; return; }
+  const mins = Math.max(0, Math.round((Date.now() - last.getTime()) / 60000));
+  const ago = mins === 0 ? "עכשיו" : mins < 60 ? `לפני ${mins} דק'` : `לפני ${Math.floor(mins / 60)} שע' ו-${mins % 60} דק'`;
+  const hhmmss = String(liveEventsBuffer[0].time).split("T")[1]?.split(".")[0] || "";
+  liveStatusEl.textContent = `🟢 מחובר — אירוע אחרון ${ago} (${hhmmss})`;
+}
+
+let livePolling = false;   // בקשה אחת בכל פעם — אם השרת איטי, לא נערמות בקשות
+async function pollLiveEvents() {
+  if (livePolling) return;
+  livePolling = true;
+  try {
+    const res = await fetch(`/api/live-events?since=${liveOffset}`);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    liveOffset = data.next_offset;
+    if (data.events && data.events.length) {
+      data.events.forEach((ev) => liveEventsBuffer.unshift(ev));
+      if (liveEventsBuffer.length > 100) liveEventsBuffer.length = 100;
+      renderLiveFeed();
+    }
+    renderLiveStatus(true);
+  } catch (err) {
+    renderLiveStatus(false);
+  } finally {
+    livePolling = false;
+  }
+}
+function renderLiveFeed() {
+  if (!liveEventsBuffer.length) {
+    liveFeedEl.innerHTML = '<div class="empty-state">ממתין לאירועים חדשים...</div>';
+    return;
+  }
+  liveFeedEl.innerHTML = liveEventsBuffer.map((ev) => {
+    // <bdi dir="ltr">: טקסט של התוקף לא "גולש" לשורה העברית ולא הופך את סדר המילים
+    // גם בלי שם משתמש (חלק מכניסות Telnet) — מציגים את הסיסמה
+    const detail = (ev.username || ev.password) ? ` — <bdi dir="ltr">${esc(ev.username || "")}/${esc(ev.password || "")}</bdi>`
+      : (ev.input ? ` — <bdi dir="ltr">"${esc(ev.input)}"</bdi>` : "");
+    const t = ev.time ? ev.time.split("T")[1]?.split(".")[0] : "";
+    return `<div>${ev.icon} <b dir="ltr">${esc(t)}</b> [<bdi dir="ltr" class="ip-link" data-ip="${esc(ev.src_ip)}">${esc(ev.src_ip)}</bdi>] ${ev.label}${detail}</div>`;
+  }).join("");
+}
+renderLiveFeed();
+setInterval(pollLiveEvents, 2000);
+pollLiveEvents();
+
+// --- "למה?": הסבר לתצפית (explain.py). פתוח/סגור נשמר גם ברענון האוטומטי של הטבלאות ---
+const explainOpen = new Set();     // מפתחות של שורות שההסבר שלהן פתוח
+const explainCache = new Map();    // מפתח -> HTML (נמחק כשסוגרים, כדי שפתיחה מחדש תחשב מול המודל העדכני)
+
+function whyButton(key, params) {
+  const usable = params.category && ((params.ip && params.window) || params.pattern_id);
+  if (!usable) return '<button class="why-btn" disabled title="אין לאירוע הזה חלון זמן או מזהה דפוס — נרשם בגרסה ישנה">למה?</button>';
+  const q = new URLSearchParams(Object.fromEntries(Object.entries(params).filter(([, v]) => v))).toString();
+  const open = explainOpen.has(key);
+  return `<button class="why-btn ${open ? "open" : ""}" data-xkey="${esc(key)}" data-q="${esc(q)}">${open ? "סגור ✕" : "למה?"}</button>`;
+}
+
+function renderExplain(x) {
+  if (!x.ok) return `<div class="explain muted">${esc(x.error || "לא ניתן להסביר את האירוע הזה.")}</div>`;
+  const rf = x.rf, cl = x.cluster;
+  const pp = (v) => `${v >= 0 ? "+" : "−"}${Math.abs(Math.round(v * 100))}%`;
+  const reasons = rf.reasons.map((r) => {
+    const typ = r.typical_normal != null
+      ? ` <span class="muted">(אצל תקין: <bdi dir="ltr">${esc(r.typical_normal)}</bdi>${r.typical_label != null
+          ? ` · אצל ${esc(rf.label_he)}: <bdi dir="ltr">${esc(r.typical_label)}</bdi>` : ""})</span>` : "";
+    return `<li><b>${esc(r.he)}</b>: <bdi dir="ltr">${esc(r.value)}</bdi>${typ}<span class="x-contrib" title="כמה המאפיין הזה הזיז את הביטחון ב-${esc(rf.label_he)}">${pp(r.contribution)}</span></li>`;
+  }).join("");
+  const rfBlock = `
+    <div>
+      <div class="x-h">למה RandomForest חשב שזה ${esc(rf.label_he)} — ביטחון <bdi dir="ltr">${rf.confidence.toFixed(2)}</bdi></div>
+      <ul>${reasons || '<li class="muted">אין מאפיין אחד בולט — ההחלטה מפוזרת על הרבה מאפיינים קטנים.</li>'}</ul>
+      <div class="x-foot">המספר הקטן = כמה המאפיין הזיז את הביטחון. נקודת התחלה (לפני כל שאלה): <bdi dir="ltr">${Math.round(rf.base * 100)}%</bdi>.
+        ${Math.abs(rf.other_features) >= 0.01 ? `מאפיינים של גלאים אחרים (0 בשורה הזו): <bdi dir="ltr">${pp(rf.other_features)}</bdi>.` : ""}
+        ${Math.abs(rf.detector_share || 0) >= 0.01 ? `סוג הגלאי (${esc(DETECTOR_LABEL_HE[rf.detector] || rf.detector)}) — ${esc((rf.detector_features || []).join(", "))} קבוע בכל השורות שלו, אז הוא רק מסמן מאיזה גלאי השורה: <bdi dir="ltr">${pp(rf.detector_share)}</bdi>.` : ""}
+        ${rf.second && rf.second.confidence >= 0.05 ? `מקום שני: ${esc(rf.second.label_he)} — <bdi dir="ltr">${rf.second.confidence.toFixed(2)}</bdi>.` : ""}
+        סף ל-unknown: <bdi dir="ltr">${rf.threshold.toFixed(2)}</bdi>${rf.below_threshold ? ' — <span class="x-far">מתחת לסף</span>' : ""}.</div>
+    </div>`;
+  const clBlock = cl ? `
+    <div>
+      <div class="x-h">מול הקבוצות שהמודל מכיר (KMeans)</div>
+      הקבוצה הקרובה: ${esc(CLUSTER_NAMES[cl.cluster_id] || (cl.cluster_id != null ? "קבוצה " + (Number(cl.cluster_id) + 1) : "—"))} · מרחק <bdi dir="ltr">${cl.distance}</bdi> · הסף <bdi dir="ltr">${cl.threshold}</bdi>
+      → ${cl.far ? '<span class="x-far">רחוק מכל הקבוצות — דפוס חדש</span>' : "בתוך הקבוצה"}
+      ${cl.diffs.length ? `<div style="margin-top:4px">הכי שונה מהקבוצה ב:</div><ul>${cl.diffs.map((dd) =>
+        `<li><b>${esc(dd.he)}</b>: <bdi dir="ltr">${esc(dd.value)}</bdi> <span class="muted">(במרכז הקבוצה: <bdi dir="ltr">${esc(dd.center)}</bdi>)</span></li>`).join("")}</ul>` : ""}
+    </div>` : "";
+  const an = x.anomaly;
+  const anBlock = an ? `
+    <div>
+      <div class="x-h">IsolationForest (בלי תוויות)</div>
+      ציון <bdi dir="ltr">${an.score.toFixed(3)}</bdi> · הסף <bdi dir="ltr">${an.threshold.toFixed(3)}</bdi>
+      → ${an.is_anomaly ? '<span class="x-far">חריג</span> (בין ה-' + an.percentile + '% הכי חריגים)' : "לא חריג"}
+      <div class="x-foot">ציון נמוך = קל לבודד מכל השאר. דעה נוספת — לא משנה את ההחלטה.</div>
+    </div>` : "";
+  const lg = x.logged || {};
+  const ago = x.model_age_seconds == null ? "" : x.model_age_seconds < 3600
+    ? ` (אומן לפני ${Math.max(1, Math.round(x.model_age_seconds / 60))} דק')` : ` (אומן לפני ${Math.floor(x.model_age_seconds / 3600)} שע')`;
+  const then = lg.ml_predicted_label && (lg.ml_predicted_label !== rf.label || (lg.final_label && lg.final_label !== x.final_label))
+    ? ` כשהאירוע נרשם, המודל של אז אמר: ${esc(CATEGORY_LABEL_HE[lg.ml_predicted_label] || lg.ml_predicted_label)}${
+        lg.ml_confidence != null ? ` (${Number(lg.ml_confidence).toFixed(2)})` : ""} → ${esc(CATEGORY_LABEL_HE[lg.final_label] || lg.final_label || "—")}.` : "";
+  const SRC_HE = { fast: "⚡ מסלול מהיר — מלאי הדפוסים", slow: "🐢 מסלול איטי — RF + מרחק", unknown: "❓ unknown — אף מסלול לא זיהה" };
+  const srcLine = x.decision_source ? `<div class="x-h" style="margin-bottom:4px">${SRC_HE[x.decision_source] || esc(x.decision_source)}</div>` : "";
+  return `<div class="explain">${srcLine}<div class="x-summary">${esc(x.summary)}</div>
+    <div class="x-grid">${rfBlock}${clBlock}${anBlock}</div>
+    <div class="x-foot">מחושב מול המודל הנוכחי${ago}.${then}</div></div>`;
+}
+
+function showExplainRow(btn, html) {
+  const tr = btn.closest("tr");
+  let next = tr.nextElementSibling;
+  if (!next || !next.classList.contains("explain-row") || next.dataset.xkey !== btn.dataset.xkey) {
+    next = document.createElement("tr");
+    next.className = "explain-row";
+    next.dataset.xkey = btn.dataset.xkey;
+    next.innerHTML = `<td colspan="${tr.children.length}"></td>`;
+    tr.after(next);
+  }
+  next.firstElementChild.innerHTML = html;
+}
+
+async function loadExplain(btn) {
+  const key = btn.dataset.xkey;
+  if (!explainCache.has(key)) {
+    showExplainRow(btn, '<div class="explain muted">מחשב הסבר...</div>');
+    try {
+      const r = await fetch("/api/explain?" + btn.dataset.q);
+      const x = await r.json();
+      explainCache.set(key, r.ok ? renderExplain(x) : `<div class="explain muted">${esc(x.detail || "שגיאה")}</div>`);
+    } catch (e) {
+      explainCache.set(key, '<div class="explain muted">לא ניתן לחשב הסבר כרגע.</div>');
+    }
+  }
+  if (explainOpen.has(key) && btn.isConnected) showExplainRow(btn, explainCache.get(key));
+}
+
+function wireExplain(container) {
+  container.querySelectorAll(".why-btn[data-xkey]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.xkey;
+      if (explainOpen.has(key)) {
+        explainOpen.delete(key);
+        explainCache.delete(key);
+        const next = btn.closest("tr").nextElementSibling;
+        if (next && next.classList.contains("explain-row")) next.remove();
+        btn.classList.remove("open"); btn.textContent = "למה?";
+      } else {
+        explainOpen.add(key);
+        btn.classList.add("open"); btn.textContent = "סגור ✕";
+        loadExplain(btn);
+      }
+      btn.blur(); // שהטבלה תמשיך להתרענן
+    });
+    if (explainOpen.has(btn.dataset.xkey)) loadExplain(btn); // אחרי רענון — מחזירים הסבר פתוח
+  });
+}
+
+const UNKNOWN_COLLAPSED_ROWS = 10;
+let unknownExpanded = false;
+const REASON_HE = { low_confidence: "המודל לא בטוח", rule_model_disagree: "הכלל והמודל חלוקים",
+  far_from_known: "\"תקין\" אבל רחוק מכל המוכר",
+  uninspected_activity: "פעילות ש-4 הגלאים לא בודקים (למשל ממסר)",
+  repeated_login: "כניסה חוזרת: 20+ פעמים בשעה עם אותה סיסמה" };
+const STATUS_HE = { open: "עדיין unknown", fast: "⚡ מזוהה (מסלול מהיר)", slow: "🐢 מזוהה (מודל)",
+  explained: "מוסבר ע\"י גלאי אחר באותו חלון", similar: "≈ דומה לתקיפה שזוהתה", manual: "✍️ תויג ידנית", stale: "ישן — לא ניתן לבדוק" };
+
+// תוקף מהלוגים האמיתיים: הכתובות בלוג המקורי מוסתרות, ולכן נשמרות כ-ext-015 → "תוקף 15" (בלי כרטיס תוקף)
+function ipDisp(ip, link = true) {
+  const m = /^ext-0*(\d+)$/.exec(String(ip || ""));
+  if (m) return `<span style="white-space:nowrap" title="הכתובת מוסתרת בלוג המקורי — כל תוקף מקבל מספר">תוקף ${m[1]}</span>`;
+  if (!link) return `<bdi dir="ltr">${esc(ip)}</bdi>`;
+  return `<span class="ip-link" dir="ltr" data-ip="${esc(ip)}">${esc(ip)}</span>`;
+}
+// "מה המודל אמר" בעמודה אחת: סוג לפי RandomForest · ביטחון · קרוב/רחוק מהקבוצות.
+// KMeans לא נותן שם של תקיפה — רק אם החלון קרוב לקבוצה מוכרת או רחוק מכולן.
+function modelSays(rfLabel, rfConf, clusterLabel, reason) {
+  const parts = [];
+  if (rfLabel && rfLabel !== "-") parts.push(esc(CATEGORY_LABEL_HE[rfLabel] || rfLabel));
+  const c = Number(rfConf);
+  if (rfConf !== null && rfConf !== undefined && rfConf !== "" && !isNaN(c)) parts.push(`ביטחון <bdi dir="ltr">${c.toFixed(2)}</bdi>`);
+  if (clusterLabel === "unknown" || (!clusterLabel && reason === "far_from_known")) parts.push('<span class="x-far">רחוק מהקבוצות</span>');
+  else if (clusterLabel && clusterLabel !== "-") parts.push("קרוב לקבוצה מוכרת");
+  return parts.length ? parts.join(" · ") : "—";
+}
+// שם לכל קבוצת KMeans — לפי הגלאי העיקרי שלה (כך הקבוצות באמת מתחלקות), ו"רובה תקין" כשרובה תקין.
+// מחושב ב-loadModel מטבלאות הקבוצות; משמש גם בטבלה וגם ב"למה?".
+let CLUSTER_NAMES = {};
+
+async function loadUnknown() {
+  const tableEl = document.getElementById("unknown-events-table");
+  const badgeEl = document.getElementById("unknown-count-badge");
+  try {
+    const res = await fetch("/api/unknown?limit=100");
+    if (!res.ok) throw new Error("no data");
+    const data = await res.json();
+    const ex = data.external || {};
+    const serverOpen = data.row_count ?? 0;
+    badgeEl.textContent = (serverOpen + (ex.rows || 0)).toLocaleString("en-US");   // מספר אחד: שרת + אמיתיים
+    badgeEl.title = `מהשרת שלנו: ${serverOpen.toLocaleString("en-US")} · 🌐 מהלוגים האמיתיים: ${(ex.rows || 0).toLocaleString("en-US")}`;
+    const resolvedNote = "";   // בלי טקסט מעל הטבלה — מוסבר בעל-פה
+
+    if (!data.rows || !data.rows.length) {
+      tableEl.innerHTML = resolvedNote;   // אין unknown מהשרת — לא מציגים טבלה ריקה, רק את טבלת התיוג למטה
+      return;
+    }
+    const labelHe = (l) => CATEGORY_LABEL_HE[l] || l || "—";
+    const n2 = (v) => (v === null || v === undefined || v === "" || isNaN(Number(v)) ? "—" : Number(v).toFixed(2));
+    const rows = data.rows.slice().reverse(); // החדש ביותר קודם
+    // Show more / Show less: כברירת מחדל רק 10 החדשים; הבחירה נשמרת גם ברענון האוטומטי
+    const hiddenCount = Math.max(0, rows.length - UNKNOWN_COLLAPSED_ROWS);
+    const shownRows = unknownExpanded ? rows : rows.slice(0, UNKNOWN_COLLAPSED_ROWS);
+    const body = shownRows.map((r) => `
+      <tr>
+        <td dir="ltr">${esc(r.event_time || "—")}</td>
+        <td dir="ltr">${esc(r.logged_at)}</td>
+        <td>${ipDisp(r.src_ip)}</td>
+        <td>${esc(DETECTOR_LABEL_HE[r.src_category] || r.src_category)}</td>
+        <td>${modelSays(r.rf_label, r.rf_confidence, r.cluster_label, r.reason)}</td>
+        <td>${esc(REASON_HE[r.reason] || r.reason || "—")}</td>
+        <td>${whyButton(`u|${r.src_category}|${r.src_ip}|${r.window}|${r.logged_at}`, {
+          category: r.src_category, ip: r.src_ip, window: r.window ?? "", pattern_id: r.pattern_id || "" })}</td>
+      </tr>`).join("");
+    tableEl.innerHTML = resolvedNote + `
+      <table>
+        <thead><tr><th>זמן אירוע</th><th>זמן עיבוד</th><th>IP</th><th>גלאי</th><th>מה המודל אמר</th><th>למה unknown</th><th></th></tr></thead>
+        <tbody>${body}</tbody>
+      </table>
+      ${hiddenCount ? `<div class="show-more-row"><button class="show-more" id="unknown-toggle">${
+        unknownExpanded ? "Show less ▲" : `Show more ▼ (+${hiddenCount})`}</button></div>` : ""}`;
+    wireExplain(tableEl);
+    const toggle = document.getElementById("unknown-toggle");
+    if (toggle) {
+      toggle.addEventListener("click", () => {
+        unknownExpanded = !unknownExpanded;
+        loadUnknown().then(() => {
+          // אחרי "Show less" הטבלה מתקצרת — מחזירים את הכפתור לתוך המסך
+          if (!unknownExpanded) document.getElementById("unknown-toggle")?.scrollIntoView({ block: "center" });
+        });
+      });
+    }
+  } catch (err) {
+    tableEl.innerHTML = '<div class="empty-state">אין עדיין נתונים — auto_retrain.py עוד לא כתב data/unknown_events.csv.</div>';
+    badgeEl.textContent = "0";
+  }
+}
+
+// --- דפוסים חוזרים + תיוג ידני ---
+const PATTERNS_COLLAPSED_ROWS = 10;
+let patternsSort = "recent"; // "recent" = חדש קודם, "count" = נפוץ קודם
+document.querySelectorAll(".sort-btn").forEach((b) => b.addEventListener("click", () => {
+  if (patternsSort === b.dataset.sort) return;
+  patternsSort = b.dataset.sort;
+  document.querySelectorAll(".sort-btn").forEach((x) => x.classList.toggle("active", x === b));
+  patternsDirty.clear();
+  loadUnknownPatterns(true);
+}));
+let patternsExpanded = false;
+let patternsIncludeResolved = false;
+const patternsDirty = new Set(); // דפוסים שהמשתמש באמצע לבחור להם תווית — לא מרעננים מעליהם
+// מה שהמשתמש כבר בחר/הקליד בשורות אחרות — נשמר גם כשהטבלה נבנית מחדש אחרי "שמור" באחת השורות
+const patternsDrafts = new Map(); // pattern_id -> {sel, text}
+let patternsLastJson = "";
+
+async function loadUnknownPatterns(force = false) {
+  const el = document.getElementById("unknown-patterns-table");
+  if (!force && (patternsDirty.size || el.contains(document.activeElement))) return;
+  try {
+    const res = await fetch(`/api/unknown/patterns?limit=30&sort=${patternsSort}&include_resolved=${patternsIncludeResolved ? 1 : 0}`);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    const json = JSON.stringify(data);
+    if (!force && json === patternsLastJson) return;
+    patternsLastJson = json;
+    const resolvedToggle = "";   // מה שכבר זוהה — בכפתור "דפוסים שכבר סווגו" למטה
+    const wireResolved = () => document.getElementById("patterns-resolved")?.addEventListener("change", (e) => {
+      patternsIncludeResolved = e.target.checked;
+      patternsDirty.clear();
+      loadUnknownPatterns(true);
+    });
+    if (!data.patterns || !data.patterns.length) {
+      el.innerHTML = resolvedToggle + '<div class="empty-state">אין דפוסים שעדיין לא מזוהים.</div>';
+      wireResolved();
+      return;
+    }
+    const labelHe = (l) => CATEGORY_LABEL_HE[l] || l || "—";
+    const n2 = (v) => (v === null || v === undefined || isNaN(Number(v)) ? "—" : Number(v).toFixed(2));
+    const allLabels = ["normal", "brute_force", "ddos", "port_scan", "malicious", ...(data.custom_labels || [])];
+    const options = (current) => ['<option value="">— בחר סוג —</option>']
+      .concat(allLabels.map((l) =>
+        `<option value="${esc(l)}" ${l === current ? "selected" : ""}>${esc(labelHe(l))}</option>`))
+      .concat(['<option value="__new__">➕ סוג חדש...</option>'])
+      .join("");
+    const mitreUrl = (id) => `https://attack.mitre.org/techniques/${id.replace(".", "/")}/`;
+    const mitreCell = (p) => {
+      const sg = p.suggestion;
+      const sugg = sg
+        ? `<div class="sugg ${sg.kind === "technique" ? "" : "weak"}">${esc(sg.text)}</div>${sg.existing
+            ? `<div class="fits">מתאים לסוג קיים: ${esc(labelHe(sg.existing))}</div>` : ""}`
+        : '<span class="muted">—</span>';
+      const activity = p.activity ? `<div class="activity">${esc(p.activity)}</div>` : "";
+      const chips = (p.mitre || []).map((t) =>
+        `<a class="mitre-chip" href="${mitreUrl(t.id)}" target="_blank" rel="noopener noreferrer" title="${esc(t.name)} — ${esc(t.he)}">${esc(t.id)}</a>`).join("");
+      const cmd = p.commands ? `<div class="cmd" dir="ltr" title="${esc(p.commands)}">$ ${esc(p.commands)}</div>` : "";
+      return `<td class="mitre-cell">${sugg}${chips ? `<div>${chips}</div>` : ""}${activity}${cmd}</td>`;
+    };
+    const hiddenPatterns = Math.max(0, data.patterns.length - PATTERNS_COLLAPSED_ROWS);
+    const shownPatterns = patternsExpanded ? data.patterns : data.patterns.slice(0, PATTERNS_COLLAPSED_ROWS);
+    const body = shownPatterns.map((p) => {
+      const ipl = (ip) => ipDisp(ip, !p.external);   // תוקף מהלוגים האמיתיים — אין לו כרטיס תוקף
+      const ips = p.n_ips > 3 ? `${p.ips.map(ipl).join(", ")} +${p.n_ips - 3}` : p.ips.map(ipl).join(", ");
+      // דפוס שכולו מהלוגים האמיתיים — בלי תאריך 2019, רק "לוג אמיתי"
+      const seen = p.external && p.external >= p.count ? "🌐 לוג אמיתי" : `<bdi dir="ltr">${esc(p.last_seen)}</bdi>`;
+      const cell = p.labelable
+        ? `<td class="label-cell"><select data-pid="${esc(p.pattern_id)}" data-slug="${esc(p.suggestion?.slug || "")}">${options(p.manual_label)}</select><input class="new-label-input" data-new="${esc(p.pattern_id)}" placeholder="crypto_mining" hidden><button data-save="${esc(p.pattern_id)}" disabled>שמור</button>${p.manual_label ? '<span class="label-done">✓ תויג</span>' : ""}<span class="label-msg"></span></td>`
+        : '<td class="muted" title="נרשם לפני שהיה מזהה דפוס — אין שורות ב-dataset שאפשר לקשר אליהן">—</td>';
+      const real = p.external ? ` <span class="badge-real" title="${p.external} מופעים מהבדיקה על לוגים אמיתיים מהאינטרנט — תיוג כאן מכניס אותם לאימון">🌐 אמיתי</span>` : "";
+      return `
+      <tr>
+        <td>${esc(DETECTOR_LABEL_HE[p.src_category] || p.src_category)}${real}</td>
+        <td title="${esc(p.now_evidence || "")}">${p.now_status === "open"
+          ? `<span class="muted">עדיין unknown${p.reason ? ` — ${esc(REASON_HE[p.reason] || p.reason)}` : ""}</span>`
+          : `${esc(STATUS_HE[p.now_status] || p.now_status)}${p.now_label ? `: ${esc(labelHe(p.now_label))}` : ""}`}</td>
+        <td>${p.count}</td>
+        <td>${ips}</td>
+        <td>${seen}</td>
+        <td>${modelSays(p.rf_label, p.rf_confidence, p.cluster_label, p.reason)}</td>
+        ${mitreCell(p)}
+        ${cell}
+        <td>${whyButton(`p|${p.pattern_id || (p.sample ? p.sample.ip + "|" + p.sample.window : p.last_seen)}`, {
+          category: (p.sample && p.sample.category) || p.src_category, ip: p.sample?.ip || "",
+          window: p.sample?.window || "", pattern_id: p.pattern_id || "" })}</td>
+      </tr>`;
+    }).join("");
+    const more = data.total_patterns > data.patterns.length
+      ? `<p class="desc" style="margin:8px 0 0">מוצגים ${data.patterns.length} ${patternsSort === "count" ? "הדפוסים הנפוצים" : "הדפוסים שנראו לאחרונה"} מתוך ${data.total_patterns}.</p>` : "";
+    const keepScroll = window.scrollY;
+    el.innerHTML = resolvedToggle + `
+      <table>
+        <thead><tr><th>גלאי</th><th>מצב</th><th>מופעים</th><th>תוקפים</th><th>נראה לאחרונה</th><th>מה המודל אמר</th><th>הצעה (MITRE ATT&amp;CK)</th><th>תיוג אנליסט</th><th></th></tr></thead>
+        <tbody>${body}</tbody>
+      </table>
+      ${hiddenPatterns ? `<div class="show-more-row"><button class="show-more" id="patterns-toggle">${
+        patternsExpanded ? "Show less ▲" : `Show more ▼ (+${hiddenPatterns})`}</button></div>` : ""}${more}`;
+    window.scrollTo(0, keepScroll);   // לא קופצים לראש הדף אחרי "שמור"
+    wireExplain(el);
+    wireResolved();
+    document.getElementById("patterns-toggle")?.addEventListener("click", () => {
+      patternsExpanded = !patternsExpanded;
+      patternsDirty.clear(); // בחירות שלא נשמרו בשורות שמוסתרות עכשיו — לא חוסמות רענון
+      loadUnknownPatterns(true).then(() => {
+        if (!patternsExpanded) document.getElementById("patterns-toggle")?.scrollIntoView({ block: "center" });
+      });
+    });
+
+    const NEW_LABEL_RE = /^[a-z][a-z0-9_]{2,29}$/;
+    el.querySelectorAll("select[data-pid]").forEach((sel) => {
+      const btn = el.querySelector(`button[data-save="${sel.dataset.pid}"]`);
+      const input = el.querySelector(`input[data-new="${sel.dataset.pid}"]`);
+      const original = sel.value;
+      const chosen = () => (sel.value === "__new__" ? input.value.trim() : sel.value);
+      const update = () => {
+        const value = chosen();
+        const valid = sel.value !== "__new__" || (NEW_LABEL_RE.test(value) && value !== "unknown");
+        btn.disabled = !valid || value === original;
+        if (value === original && sel.value !== "__new__") { patternsDirty.delete(sel.dataset.pid); patternsDrafts.delete(sel.dataset.pid); }
+        else { patternsDirty.add(sel.dataset.pid); patternsDrafts.set(sel.dataset.pid, { sel: sel.value, text: input.value }); }
+      };
+      const draft = patternsDrafts.get(sel.dataset.pid);
+      if (draft) {   // בחירה שלא נשמרה עדיין — מחזירים אותה אחרי הבנייה מחדש
+        sel.value = draft.sel;
+        input.value = draft.text || "";
+        input.hidden = sel.value !== "__new__";
+        setTimeout(update, 0);
+      }
+      sel.addEventListener("change", () => {
+        input.hidden = sel.value !== "__new__";
+        if (!input.hidden) {
+          if (!input.value) input.value = sel.dataset.slug || "";
+          input.focus();
+        }
+        update();
+      });
+      input.addEventListener("input", update);
+      btn.addEventListener("click", async () => {
+        const msg = btn.parentElement.querySelector(".label-msg");
+        btn.disabled = true;
+        try {
+          const r = await fetch("/api/unknown/label", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ pattern_id: sel.dataset.pid, label: chosen() }),
+          });
+          if (!r.ok) throw new Error((await r.json()).detail || ("HTTP " + r.status));
+          patternsDirty.delete(sel.dataset.pid);
+          patternsDrafts.delete(sel.dataset.pid);
+          loadUnknownPatterns(true);
+        } catch (e) {
+          msg.className = "label-msg label-err";
+          msg.textContent = "שגיאה: " + e.message;
+          btn.disabled = false;
+        }
+      });
+    });
+  } catch (err) {
+    el.innerHTML = '<div class="empty-state">אין עדיין נתונים — auto_retrain.py עוד לא כתב data/unknown_events.csv.</div>';
+  }
+}
+
+async function loadHealth() {
+  const el = document.getElementById("health-row");
+  const ago = (sec) => sec == null ? "?" : sec < 60 ? `${sec} שנ'` : sec < 3600 ? `${Math.round(sec / 60)} דק'` : `${Math.floor(sec / 3600)} שע'`;
+  try {
+    const res = await fetch("/api/health");
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const h = await res.json();
+    const pills = [];
+    pills.push(h.cowrie_ssh == null
+      ? '<span class="health-pill">⚪ מצב Cowrie לא ידוע</span>'
+      : h.cowrie_ssh
+      ? '<span class="health-pill">🟢 Cowrie מאזין (2222)</span>'
+      : '<span class="health-pill bad">🔴 Cowrie לא מאזין על 2222</span>');
+    const dc = h.decisions || {}, dm = h.decision_ms || {};
+    const dTotal = ["fast", "slow", "unknown", "manual"].reduce((a, k) => a + (dc[k] || 0), 0);
+    if (dTotal) {
+      const p = (k) => Math.round(100 * (dc[k] || 0) / dTotal);
+      const ms = (k) => dc[k] ? (dm[k] / dc[k]) : null;
+      const f = ms("fast"), sl = ms("slow");
+      pills.push(`<span class="health-pill" title="מאז ההפעלה האחרונה של rebuild: ${dTotal.toLocaleString("en-US")} חלונות. מהיר = הדפוס במלאי והכלל אישר; איטי = RandomForest + מרחק; unknown = אף אחד מהם לא זיהה">⚡ מהיר ${p("fast")}% · 🐢 איטי ${p("slow")}% · ❓ unknown ${p("unknown")}%${
+        dc.manual ? ` · ✍️ ידני ${p("manual")}%` : ""}${f != null && sl != null ? ` <bdi dir="ltr">(${f.toFixed(2)}ms / ${sl.toFixed(1)}ms)</bdi>` : ""}</span>`);
+    }
+    pills.push(h.auto_retrain_alive
+      ? `<span class="health-pill">🟢 auto_retrain רץ (עדכון לפני ${ago(h.auto_retrain_age_seconds)})</span>`
+      : `<span class="health-pill bad">🔴 auto_retrain לא רץ${h.auto_retrain_age_seconds != null ? ` (עדכון אחרון לפני ${ago(h.auto_retrain_age_seconds)})` : ""}</span>`);
+    if (h.auto_retrain_alive && h.auto_retrain_error)
+      pills.push(`<span class="health-pill bad" title="${esc(h.auto_retrain_error)}">⚠️ שגיאה במחזור האחרון</span>`);
+    pills.push(h.retrain_running
+      ? '<span class="health-pill">⏳ אימון מלא רץ ברקע</span>'
+      : `<span class="health-pill">אימון אחרון: לפני ${ago(h.model_age_seconds)}${h.last_retrain_seconds ? ` (${h.last_retrain_seconds} שנ')` : ""}</span>`);
+    if (h.last_retrain_error)
+      pills.push(`<span class="health-pill bad" title="${esc(h.last_retrain_error)}">⚠️ האימון האחרון נכשל</span>`);
+    el.innerHTML = pills.join("");
+  } catch (err) {
+    el.innerHTML = '<span class="health-pill bad">🔴 אין חיבור לשרת הדשבורד</span>';
+  }
+}
+
+// --- מפת MITRE ATT&CK ---
+let mitreSelected = null;
+let mitreData = null;
+async function loadMitre() {
+  const el = document.getElementById("mitre-matrix");
+  try {
+    const r = await fetch("/api/mitre");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    mitreData = await r.json();
+  } catch (e) {
+    el.innerHTML = '<div class="empty-state">לא ניתן לטעון את המפה כרגע.</div>';
+    return;
+  }
+  const d = mitreData;
+  const maxIps = Math.max(1, ...d.tactics.flatMap((t) => t.techniques.map((c) => c.ips)));
+  const steps = ["--seq-100", "--seq-250", "--seq-400", "--seq-450", "--seq-550", "--seq-700"];
+  const cellStyle = (n) => {
+    const i = Math.min(steps.length - 1, Math.floor(Math.log(1 + n) / Math.log(1 + maxIps) * (steps.length - 1)));
+    return `background:${cssVar(steps[i])};color:${i >= 3 ? "#ffffff" : "#0b0b0b"}`;
+  };
+  el.innerHTML = `<div class="att-grid">${d.tactics.map((t) => `
+    <div class="att-col"><h4>${esc(t.he)}<small>${esc(t.name)}</small></h4>
+      ${t.techniques.map((c) => `<div class="att-cell ${c.ips ? "" : "zero"} ${mitreSelected === c.id ? "sel" : ""}" data-tid="${esc(c.id)}"
+          ${c.ips ? `style="${cellStyle(c.ips)}"` : ""} title="${esc(c.name)}">
+          <span class="tid">${esc(c.id)}</span>${esc(c.he)}
+          <div class="cnt">${c.ips ? `${c.ips} כתובות · ${c.count} ${c.unit || "פעמים"}` : "לא נראה"}</div></div>`).join("")}
+    </div>`).join("")}</div>`;
+  document.getElementById("mitre-desc").firstChild.textContent =
+    `זוהו ${d.seen} מתוך ${d.total} הטכניקות שהמערכת יודעת לזהות, מסודרות לפי שלבי התקיפה (טקטיקות) כמו במטריצה הרשמית של MITRE. ` +
+    `Brute-Force / DDoS / סריקה נספרים בחלונות של 10 שנ' (מהסיווג); השאר — בפקודות והורדות מהלוג. ` +
+    (d.index_ready === false ? "⏳ הלוג של Cowrie עוד נקרא (הפעלה ראשונה) — המספרים יגדלו בדקות הקרובות. " : "");
+  el.querySelectorAll(".att-cell:not(.zero)").forEach((cell) => cell.addEventListener("click", () => {
+    mitreSelected = mitreSelected === cell.dataset.tid ? null : cell.dataset.tid;
+    el.querySelectorAll(".att-cell").forEach((x) => x.classList.toggle("sel", x.dataset.tid === mitreSelected));
+    renderMitreDetail();
+  }));
+  renderMitreDetail();
+}
+function renderMitreDetail() {
+  const el = document.getElementById("mitre-detail");
+  const cell = mitreSelected && mitreData ? mitreData.tactics.flatMap((t) => t.techniques).find((c) => c.id === mitreSelected) : null;
+  if (!cell) { el.innerHTML = ""; return; }
+  const url = `https://attack.mitre.org/techniques/${cell.id.replace(".", "/")}/`;
+  el.innerHTML = `<b dir="ltr">${esc(cell.id)}</b> ${esc(cell.he)} (<a href="${url}" target="_blank" rel="noopener noreferrer">${esc(cell.name)}</a>) —
+    ${cell.ips} כתובות. ${cell.ips > 10 ? "10 המובילות" : "הכתובות"}: ${cell.top_ips.map((x) =>
+      `<span class="ip-link" data-ip="${esc(x.ip)}">${esc(x.ip)}</span> <span class="muted">(${x.count})</span>`).join(" · ")}`;
+}
+
+// --- כרטיס תוקף: לחיצה על כל IP בדשבורד ---
+function closeIpCard() { document.getElementById("ip-modal")?.remove(); }
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeIpCard(); });
+document.addEventListener("click", (e) => {
+  const link = e.target.closest(".ip-link");
+  if (link && link.dataset.ip) { e.preventDefault(); openIpCard(link.dataset.ip); }
+});
+
+async function openIpCard(ip) {
+  closeIpCard();
+  const bg = document.createElement("div");
+  bg.className = "modal-bg"; bg.id = "ip-modal";
+  bg.innerHTML = `<div class="modal"><div class="m-head"><span class="m-ip">${esc(ip)}</span>
+    <button class="m-close" title="סגור (Esc)">✕</button></div><div class="m-body"><p class="muted">טוען כרטיס תוקף...</p></div></div>`;
+  bg.addEventListener("click", (e) => { if (e.target === bg || e.target.closest(".m-close")) closeIpCard(); });
+  document.body.appendChild(bg);
+  const body = bg.querySelector(".m-body");
+  try {
+    const r = await fetch("/api/ip?ip=" + encodeURIComponent(ip));
+    const x = await r.json();
+    if (!r.ok) throw new Error(x.detail || ("HTTP " + r.status));
+    if (!document.body.contains(bg)) return;
+    bg.querySelector(".m-head").insertAdjacentHTML("beforeend", "");
+    bg.querySelector(".m-ip").insertAdjacentHTML("afterend",
+      `<span class="risk-badge risk-${x.risk.level}" title="ציון סיכון: 0–100">${x.risk.score} / 100 · ${esc(x.risk.level_he)}</span>`);
+    body.innerHTML = (x.index_ready === false
+      ? '<p class="muted">⏳ הלוג של Cowrie עוד נקרא (הפעלה ראשונה) — פרטי הפעילות חלקיים; פתח שוב בעוד דקה.</p>' : "") + renderIpCard(x);
+  } catch (err) {
+    body.innerHTML = `<p class="muted">לא ניתן לטעון את הכרטיס: ${esc(err.message)}</p>`;
+  }
+}
+
+function renderIpCard(x) {
+  const c = x.cowrie || {};
+  const labelHe = (l) => CATEGORY_LABEL_HE[l] || l;
+  const parts = x.risk.parts.length
+    ? `<div class="risk-parts">${x.risk.parts.map((p) => `<span title="${p.count != null ? `${p.count} פעמים` : ""}${p.ago ? ` · אחרון: ${esc(p.ago)}` : ""} · מקסימום ${p.max}">${esc(p.reason)} <b dir="ltr">+${p.points}</b>${
+        p.count != null ? ` <span class="muted">(×${p.count}${p.ago ? ", " + esc(p.ago) : ""})</span>` : ""}</span>`).join("")}</div>
+       <div class="muted" style="font-size:0.72rem">כל סיבה: לפי כמה פעמים קרתה ומתי. פעילות מ-24 השעות שלפני האירוע האחרון בנתונים נספרת במלואה, ישנה יותר נחלשת בחצי כל ${x.risk.half_life_days} ימים.</div>`
+    : '<div class="risk-parts"><span>אין סימנים לפעילות זדונית</span></div>';
+  const facts = `<div class="m-facts">
+      <span>נראה לראשונה: <b dir="ltr">${esc(x.first_seen || "—")}</b></span>
+      <span>נראה לאחרונה: <b dir="ltr">${esc(x.last_seen || "—")}</b></span>
+      <span>חיבורים: <b>${c.sessions ?? "—"}</b></span>
+      <span>אירועי Cowrie: <b>${c.events ?? "—"}</b></span>
+      <span>שורות ניתוח (חלונות): <b>${x.rows}</b></span>
+      ${x.unknown.rows ? `<span>לא מזוהים: <b>${x.unknown.rows}</b> (${x.unknown.patterns} דפוסים)</span>` : ""}
+    </div>`;
+  const types = Object.entries(x.label_counts).sort((a, b) => b[1] - a[1]);
+  const maxT = Math.max(1, ...types.map((t) => t[1]));
+  const typesHtml = types.length ? types.map(([l, n]) => `
+      <div class="bar-row" style="margin-bottom:5px"><div class="bar-label" style="width:160px;text-align:right;direction:rtl">${esc(labelHe(l))}</div>
+      <div class="bar-track" style="height:12px"><div class="bar-fill" style="width:${Math.max(2, n / maxT * 100)}%;background:${cssVar(CATEGORY_COLOR_VAR[l] || "--series-custom")}"></div></div>
+      <div class="bar-value">${n}</div></div>`).join("") : '<p class="muted">אין שורות ניתוח לכתובת הזו.</p>';
+  const maxH = Math.max(1, ...x.hourly.map((h) => h.attack + h.normal));
+  const spark = x.hourly.length ? `<div class="spark">${x.hourly.map((h) => `<div title="${esc(h.hour)} — תקיפה: ${h.attack}, תקין: ${h.normal}">
+      <span class="sa" style="height:${h.attack / maxH * 100}%"></span><span class="sn" style="height:${h.normal / maxH * 100}%"></span></div>`).join("")}</div>
+      <div class="spark-axis"><span>${esc(x.hourly[0].hour)}</span><span>${esc(x.hourly[x.hourly.length - 1].hour)}</span></div>
+      <div class="muted" style="font-size:0.72rem">24 השעות שמסתיימות בפעילות האחרונה שלו · אדום = חלונות תקיפה, כחול = תקין</div>` : "";
+  const creds = (c.top_creds || []).length ? `<table><thead><tr><th>משתמש</th><th>סיסמה</th><th>פעמים</th></tr></thead><tbody>${
+      c.top_creds.map((k) => `<tr><td dir="ltr">${esc(k.username)}</td><td dir="ltr">${esc(k.password)}</td><td>${k.count}</td></tr>`).join("")}</tbody></table>
+      <div class="muted" style="font-size:0.74rem">${c.n_usernames} שמות משתמש שונים, ${c.n_passwords} סיסמאות שונות</div>` : "";
+  const logins = c.login_ok != null ? `<div>ניסיונות כניסה: <b>${c.login_ok + c.login_fail}</b> — הצליחו <b>${c.login_ok}</b>, נכשלו <b>${c.login_fail}</b></div>` : "";
+  const cmds = (c.commands || []).length ? `<div class="muted" style="font-size:0.74rem">${c.n_commands} פקודות. השונות האחרונות (החדשה למעלה):</div>${
+      c.commands.map((k) => `<div class="m-cmd" dir="ltr" title="${esc(k.time)}">${k.count > 1 ? `<span class="muted">×${k.count}</span> ` : ""}$ ${esc(k.cmd)}</div>`).join("")}` : '<p class="muted">לא הריץ פקודות.</p>';
+  const dls = (c.downloads || []).length ? `<h4 style="margin-top:10px">הורדות קבצים</h4>${
+      c.downloads.map((k) => `<div class="m-cmd" dir="ltr">${esc(k.url)}</div>`).join("")}` : "";
+  const mitreUrl = (id) => `https://attack.mitre.org/techniques/${id.replace(".", "/")}/`;
+  const techs = x.techniques.length ? x.techniques.map((t) =>
+      `<div><a class="mitre-chip" href="${mitreUrl(t.id)}" target="_blank" rel="noopener noreferrer">${esc(t.id)}</a> ${esc(t.he)}
+       <span class="muted" style="font-size:0.72rem" dir="auto">— ${esc(t.evidence)}</span></div>`).join("") : '<p class="muted">לא זוהו טכניקות.</p>';
+  const it = x.intel || {};
+  const intel = it.local ? '<p class="muted">כתובת מקומית (סביבת בדיקה) — אין מידע מודיעיני (מדינה / AbuseIPDB) לכתובת כזו.</p>'
+    : `<div>AbuseIPDB: <b>${it.abuseipdb === undefined ? "לא נבדק" : it.abuseipdb ? "מדווח כזדוני" : "לא מדווח"}</b></div>
+       <div>VPN / Proxy: <b>${it.vpn === undefined ? "לא נבדק" : it.vpn ? "כן" : "לא"}</b></div>`;
+  return `${parts}${facts}
+    <div class="m-grid">
+      <div class="m-sec"><h4>איך המערכת סיווגה אותו</h4>${typesHtml}${spark}</div>
+      <div class="m-sec"><h4>ניסיונות כניסה</h4>${logins || '<p class="muted">אין ניסיונות כניסה.</p>'}${creds}</div>
+      <div class="m-sec"><h4>מה עשה אחרי הכניסה</h4>${cmds}${dls}</div>
+      <div class="m-sec"><h4>טכניקות MITRE ATT&amp;CK</h4>${techs}<h4 style="margin-top:12px">מודיעין</h4>${intel}</div>
+    </div>`;
+}
+
+const num2 = (x) => (typeof x === "number" ? x.toFixed(2) : "—");
+
+let externalSig = "";
+async function loadExternal() {
+  const el = document.getElementById("external-replays");
+  try {
+    const d = await (await fetch("/api/external")).json();
+    const sig = JSON.stringify(d);
+    if (sig === externalSig) return;
+    externalSig = sig;
+    if (!d.days || !d.days.length) {
+      el.innerHTML = '<div class="empty-state">אין עדיין לוגים אמיתיים (<span dir="ltr">python3 replay_external.py</span>).</div>';
+      return;
+    }
+    // רק דוגמאות unknown עם הפקודות האמיתיות, מכל הימים — בלי שם הקובץ/התאריך
+    // כל התנהגות פעם אחת: לפי מה שהתוקף עשה (טכניקות / סיבה), לא לפי מספר החיבורים בחלון —
+    // אחרת אותו בוט מופיע כמה פעמים רק כי פעם היו לו 1 ופעם 2 חיבורים
+    const seen = new Set();
+    const samples = d.days.flatMap((r) => r.unknown_samples || []).filter((u) => {
+      const k = u.mitre ? `m:${u.mitre}` : `r:${u.reasons}|${u.commands}`;
+      if (seen.has(k)) return false; seen.add(k); return true;
+    }).slice(0, 15);
+    const did = (u) => {
+      const he = (u.mitre_he || []).join(" · ");
+      if (he) return esc(he);
+      const rs = String(u.reasons || "").split(";").filter(Boolean).map((r) => REASON_HE[r] || r);
+      return esc(rs.length ? rs.join(" · ") : "חיבור/כניסה בלי פקודות");
+    };
+    const firstCmd = (u) => {
+      const c = String(u.commands || "").split(" ; ")[0].trim();
+      if (!c) return '<span class="muted">אין פקודות</span>';
+      return `<span dir="ltr" title="${esc(u.commands)}">$ ${esc(c.length > 50 ? c.slice(0, 50) + "…" : c)}</span>`;
+    };
+    let html = samples.length ? `<p class="desc" style="margin:4px 0 6px">הכתובות בלוגים המקוריים מוסתרות — כל תוקף מקבל מספר. מעבר עם העכבר על הפקודה מציג את כל הפקודות.</p>
+      <table><thead><tr><th>תוקף</th><th>גלאי</th><th>מה הוא עשה</th><th>פקודה לדוגמה</th><th>MITRE</th></tr></thead><tbody>${
+        samples.map((u) => `<tr><td>${ipDisp(u.ip, false)}</td><td>${esc((u.detectors || "").split(";").map((c) => DETECTOR_LABEL_HE[c] || c).join(", "))}</td>
+          <td>${did(u)}${u.activity && u.activity !== "-" ? `<div class="muted" style="font-size:0.74rem">${esc(u.activity)}</div>` : ""}</td>
+          <td class="cmd" style="font-size:0.72rem">${firstCmd(u)}</td><td dir="ltr">${esc((u.mitre || "—").replaceAll(";", ", "))}</td></tr>`).join("")}</tbody></table>`
+      : '<div class="empty-state">אין דוגמאות.</div>';
+    el.innerHTML = html;
+  } catch (e) {
+    el.innerHTML = "";
+  }
+}
+
+// "מה קרה" בלי "—": ממה שיש — תקציר הפעילות, הטכניקות (עברית), סיבת ה-unknown, ומה המודל אמר
+function whatHappened(p) {
+  const bits = [];
+  if (p.activity) bits.push(esc(p.activity));
+  const techs = (p.mitre || []).map((t) => t.he).filter(Boolean);
+  if (techs.length) bits.push(esc(techs.slice(0, 3).join(" · ")));
+  if (!bits.length && p.reason) bits.push(`היה unknown: ${esc(REASON_HE[p.reason] || p.reason)}`);
+  if (!bits.length) {
+    const m = modelSays(p.rf_label, p.rf_confidence, p.cluster_label, p.reason);
+    bits.push(m === "—" ? "אין פקודות — רק חיבור/כניסה" : `המודל: ${m}`);
+  }
+  return bits.join("<br>");
+}
+
+// דפוסים שהיו unknown וכבר סווגו (ידנית או ע"י המודל אחרי אימון) — בכפתור מתחת לטבלת התיוג
+let resolvedSig = "";
+async function loadResolvedPatterns() {
+  const el = document.getElementById("resolved-patterns");
+  try {
+    const d = await (await fetch("/api/unknown/patterns?limit=200&sort=count&include_resolved=1")).json();
+    const sig = JSON.stringify(d);
+    if (sig === resolvedSig) return;
+    resolvedSig = sig;
+    const L = (l) => CATEGORY_LABEL_HE[l] || l || "—";
+    const rows = (d.patterns || []).filter((p) => p.manual_label || !["open", "stale"].includes(p.now_status));
+    el.innerHTML = rows.length ? `<table><thead><tr><th>גלאי</th><th>סווג כ-</th><th>איך</th><th>מופעים</th><th>מה קרה</th></tr></thead><tbody>${
+      rows.map((p) => `<tr><td>${esc(DETECTOR_LABEL_HE[p.src_category] || p.src_category)}${p.external ? ' <span class="badge-real">🌐 אמיתי</span>' : ""}</td>
+        <td><b>${esc(L(p.manual_label || p.now_label))}</b></td><td>${esc(STATUS_HE[p.manual_label ? "manual" : p.now_status] || p.now_status)}</td>
+        <td>${p.count}</td><td class="muted" style="font-size:0.78rem">${whatHappened(p)}</td></tr>`).join("")}</tbody></table>`
+      : '<div class="empty-state">עוד אין דפוסים שסווגו.</div>';
+  } catch (e) {
+    el.innerHTML = "";
+  }
+}
+
+let correctionsSig = "";
+// "למה" לתיקון כשאין ראיה מפורטת — לפי איך הוא תוקן
+const CORRECTION_WHY = {
+  fast: "המודל החדש מכיר את הדפוס הזה (הוא במלאי) והכלל מאשר — זוהה במסלול המהיר",
+  slow: "המודל החדש (RandomForest + מרחק מהקבוצות) בטוח בסיווג — כבר לא unknown",
+  manual: "האנליסט תייג את הדפוס הזה ידנית",
+  open: "המודל החדש כבר לא מזהה את הדפוס — חזר ל-unknown",
+};
+// עמודת "היה": מה היה לפני הבדיקה. "עדיין unknown" (הנוסח של לוח הדפוסים) לא מתאים כאן — פשוט unknown
+const WAS_HE = (s) => (s === "open" ? "unknown" : (STATUS_HE[s] || s || "—"));
+async function loadCorrections() {
+  const el = document.getElementById("unknown-corrections");
+  try {
+    const d = await (await fetch("/api/unknown/corrections?limit=30")).json();
+    const sig = JSON.stringify(d);
+    if (sig === correctionsSig) return;
+    correctionsSig = sig;
+    const L = (l) => CATEGORY_LABEL_HE[l] || l || "—";
+    const counts = Object.entries(d.counts || {}).map(([k, n]) => `${esc(STATUS_HE[k] || k)}: ${n}`).join(" · ");
+    let html = "";   // בלי שורות הסבר — רק טבלת התיקונים
+    if (d.rows && d.rows.length) {
+      html += `<h3 class="subhead">תיקונים אחרונים (unknown שזוהה אחרי אימון)</h3><table><thead><tr><th>מתי נבדק</th><th>זמן האירוע</th><th>IP</th><th>גלאי</th><th>היה</th><th>עכשיו</th><th>למה</th></tr></thead><tbody>${
+        d.rows.map((r) => `<tr><td dir="ltr">${esc(r.reviewed_at)}</td><td dir="ltr">${esc(r.event_time || "—")}</td>
+          <td>${ipDisp(r.src_ip)}</td>
+          <td>${esc(DETECTOR_LABEL_HE[r.src_category] || r.src_category)}</td><td>${esc(WAS_HE(r.from_status))}</td>
+          <td>${esc(r.to_status === "open" ? "חזר ל-unknown" : (STATUS_HE[r.to_status] || r.to_status))}${r.to_label ? `: <b>${esc(L(r.to_label))}</b>` : ""}</td>
+          <td class="muted" style="font-size:0.78rem">${esc(r.evidence || CORRECTION_WHY[r.to_status] || "")}</td></tr>`).join("")}</tbody></table>
+        <p class="desc" style="margin:6px 0 0">סה"כ ${d.total.toLocaleString("en-US")} תיקונים מאז ההתחלה (30 האחרונים מוצגים).</p>`;
+    }
+    el.innerHTML = html;
+  } catch (e) {
+    el.innerHTML = "";
+  }
+}
+
+let refreshing = false;   // רענון אחד בכל פעם: אם הקודם עוד לא חזר (שרת עמוס) — מדלגים
+async function refreshAll() {
+  if (refreshing) return;
+  refreshing = true;
+  try {
+    await Promise.allSettled([loadHealth(), loadSummary(), loadModel(), loadMitre(),
+                              loadUnknownPatterns(), loadUnknown(), loadCorrections(), loadResolvedPatterns()]);
+  } finally {
+    refreshing = false;
+  }
+}
+setInterval(refreshAll, 5000);
+refreshAll();
+loadExternal();
+setInterval(loadExternal, 60000);
+</script>
+</body>
+</html>
